@@ -1,0 +1,120 @@
+<!-- 방문자/회원 사진 확대 모달 -->
+<div class="modal fade" id="memberPhotoModal" tabindex="-1" aria-labelledby="memberPhotoModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content shadow-lg border-0 rounded-4 overflow-hidden">
+            <div class="modal-header border-0 bg-light py-3 px-4">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="fs-5">👤</span>
+                    <h5 class="modal-title fw-bold text-dark mb-0" id="memberPhotoModalLabel">방문자 상세</h5>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body text-center p-3 p-md-4">
+                <!-- 큰 사진 영역 (터치/클릭 시 바로 닫힘) -->
+                <div class="position-relative d-inline-block w-100 mb-3" style="cursor: pointer;" title="사진을 탭하면 창이 닫힙니다" onclick="closeMemberPhotoModal()">
+                    <img id="modalMemberImg"
+                         src="/static/img/members/defaultphoto.png"
+                         alt="방문자 사진"
+                         class="img-fluid rounded-3 shadow-sm"
+                         style="max-height: 65vh; width: auto; max-width: 100%; object-fit: contain; background: #f8f9fa;"
+                         onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';"
+                    >
+                    <div class="position-absolute bottom-0 start-50 translate-middle-x mb-2 px-3 py-1 bg-dark bg-opacity-75 text-white rounded-pill small" style="pointer-events: none; font-size: 0.8rem; backdrop-filter: blur(2px);">
+                        사진을 탭하면 닫힙니다
+                    </div>
+                </div>
+
+                <!-- 방문자 정보 -->
+                <div class="member-info-box">
+                    <h3 id="modalMemberName" class="fw-bolder mb-1 text-dark"></h3>
+                    <p id="modalMemberOrgTitle" class="fs-5 text-secondary fw-semibold mb-2"></p>
+                    <div id="modalMemberBadge" style="display: none;">
+                        <span class="badge bg-danger bg-opacity-10 text-danger border border-danger fs-6 px-3 py-1 rounded-pill fw-bold">
+                            ★ 투표/선거권 보유
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 bg-light px-4 py-3 justify-content-center">
+                <button type="button" class="btn btn-primary rounded-pill px-5 py-2 fw-bold fs-6 shadow-sm" data-bs-dismiss="modal">
+                    확인 (닫기)
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .person-card {
+        cursor: pointer;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+        -webkit-tap-highlight-color: transparent;
+    }
+    .person-card:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 .75rem 1.5rem rgba(0, 0, 0, .14) !important;
+    }
+    .person-card:active {
+        transform: scale(0.98);
+    }
+    .visitor-row, tr.clickable-member-row {
+        cursor: pointer;
+        transition: background-color 0.15s ease;
+    }
+    .visitor-row:hover, tr.clickable-member-row:hover {
+        background-color: rgba(13, 110, 253, 0.08) !important;
+    }
+</style>
+
+<script>
+    function openMemberPhotoModal(memberNo, name, org, title, hasRight) {
+        const img = document.getElementById('modalMemberImg');
+        const nameEl = document.getElementById('modalMemberName');
+        const orgTitleEl = document.getElementById('modalMemberOrgTitle');
+        const badgeEl = document.getElementById('modalMemberBadge');
+
+        if (img) {
+            img.src = memberNo ? `/static/img/members/mphoto_${memberNo}.png` : '/static/img/members/defaultphoto.png';
+            img.alt = name ? `${name} 사진` : '방문자 사진';
+        }
+        if (nameEl) {
+            nameEl.textContent = name || '';
+        }
+        if (orgTitleEl) {
+            const parts = [];
+            if (org && org !== 'None') parts.push(org);
+            if (title && title !== 'None') parts.push(title);
+            orgTitleEl.textContent = parts.join(' · ') || '';
+        }
+        if (badgeEl) {
+            const isRight = (hasRight === true || hasRight === 'True' || hasRight === 'true' || (typeof hasRight === 'string' && hasRight !== 'None' && hasRight !== '' && hasRight !== 'false'));
+            badgeEl.style.display = isRight ? 'inline-block' : 'none';
+        }
+
+        const modalEl = document.getElementById('memberPhotoModal');
+        if (modalEl) {
+            const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
+            modalInstance.show();
+        }
+    }
+
+    function openMemberPhotoFromEl(el) {
+        if (!el) return;
+        const memberNo = el.getAttribute('data-member-no') || '';
+        const name = el.getAttribute('data-name') || '';
+        const org = el.getAttribute('data-org') || '';
+        const title = el.getAttribute('data-title') || '';
+        const hasRight = el.getAttribute('data-has-right') === 'true';
+        openMemberPhotoModal(memberNo, name, org, title, hasRight);
+    }
+
+    function closeMemberPhotoModal() {
+        const modalEl = document.getElementById('memberPhotoModal');
+        if (modalEl) {
+            const modalInstance = bootstrap.Modal.getInstance(modalEl);
+            if (modalInstance) {
+                modalInstance.hide();
+            }
+        }
+    }
+</script>

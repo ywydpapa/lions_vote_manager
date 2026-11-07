@@ -119,7 +119,7 @@
                                 {% endfor %}
 
                                 {% if check.is_visitor %}
-                                <tr class="visitor-row">
+                                <tr class="visitor-row" data-member-no="{{ m_no }}" data-name="{{ m_name }}" data-org="{{ club.clubName or '' }}" data-title="{{ m_title or '' }}" data-has-right="{{ 'true' if check.has_right else 'false' }}" onclick="openMemberPhotoFromEl(this)" title="클릭하여 사진 크게보기">
                                     <td class="py-2">
                                         <div class="avatar-wrap sm mx-auto">
                                             <div class="avatar"><img src="/static/img/members/mphoto_{{ m_no }}.png" alt="{{ m_name }}" loading="lazy" onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';"></div>
@@ -146,7 +146,7 @@
                                 {% endfor %}
 
                                 {% if not check.is_visitor %}
-                                <tr>
+                                <tr class="clickable-member-row" data-member-no="{{ m_no }}" data-name="{{ m_name }}" data-org="{{ club.clubName or '' }}" data-title="{{ m_title or '' }}" data-has-right="{{ 'true' if check.has_right else 'false' }}" onclick="openMemberPhotoFromEl(this)" title="클릭하여 사진 크게보기">
                                     <td class="py-2">
                                         <div class="avatar-wrap sm mx-auto">
                                             <div class="avatar"><img src="/static/img/members/mphoto_{{ m_no }}.png" alt="{{ m_name }}" loading="lazy" onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';"></div>
@@ -233,6 +233,7 @@
 </main>
 
 {% include '/common/footer.html' %}
+{% include '/common/member_photo_modal.html' %}
 {% include '/common/adscript.html' %}
 
 <script>

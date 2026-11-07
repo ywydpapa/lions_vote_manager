@@ -136,7 +136,7 @@
                                 {% endfor %}
 
                                 {% if check.is_visitor %}
-                                <tr class="visitor-row">
+                                <tr class="visitor-row" data-member-no="{{ m_no }}" data-name="{{ m_name }}" data-org="{{ reserv.clubName or '' }}" data-title="{{ m_title or '' }}" data-has-right="{{ 'true' if check.has_right else 'false' }}" onclick="openMemberPhotoFromEl(this)" title="클릭하여 사진 크게보기">
                                     <td class="py-2">
                                         <div class="avatar-wrap sm mx-auto">
                                             <div class="avatar"><img src="/static/img/members/mphoto_{{ m_no }}.png" alt="{{ m_name }}" loading="lazy" onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';"></div>
@@ -163,7 +163,7 @@
                                 {% endfor %}
 
                                 {% if not check.is_visitor %}
-                                <tr>
+                                <tr class="clickable-member-row" data-member-no="{{ m_no }}" data-name="{{ m_name }}" data-org="{{ reserv.clubName or '' }}" data-title="{{ m_title or '' }}" data-has-right="{{ 'true' if check.has_right else 'false' }}" onclick="openMemberPhotoFromEl(this)" title="클릭하여 사진 크게보기">
                                     <td class="py-2">
                                         <div class="avatar-wrap sm mx-auto">
                                             <div class="avatar"><img src="/static/img/members/mphoto_{{ m_no }}.png" alt="{{ m_name }}" loading="lazy" onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';"></div>
@@ -200,7 +200,7 @@
                     {% set title = v[3] %}
                     {% set rightNo = v[4] if v|length > 4 else none %}
 
-                    <div class="person-card">
+                    <div class="person-card" data-member-no="{{ memberNo }}" data-name="{{ name }}" data-org="{{ org or '' }}" data-title="{{ title or '' }}" data-has-right="{{ 'true' if rightNo is not none else 'false' }}" onclick="openMemberPhotoFromEl(this)" title="탭하여 사진 크게보기">
                         <div class="avatar-wrap lg">
                             <div class="avatar"><img src="/static/img/members/mphoto_{{ memberNo }}.png" alt="{{ name }}" loading="lazy" onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';"></div>
                             {% if rightNo is not none %}<span class="right-badge">*</span>{% endif %}
@@ -278,6 +278,7 @@
 </main>
 
 {% include '/common/footer.html' %}
+{% include '/common/member_photo_modal.html' %}
 {% include '/common/adscript.html' %}
 
 <script>

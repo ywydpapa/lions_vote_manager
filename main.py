@@ -1,26 +1,21 @@
-from typing import Optional
+from typing import Optional, List, Any
 from pathlib import Path
 from collections import defaultdict
+import logging
 from fastapi.templating import Jinja2Templates
-from fastapi import UploadFile, File, Body, Query
-from fastapi.responses import JSONResponse
+from fastapi import UploadFile, File, Body, Query, FastAPI, Request, Depends, HTTPException, Form, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 import shutil
-from fastapi import FastAPI, Request, Depends, HTTPException, Form, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import HTMLResponse, RedirectResponse
 from starlette.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import sessionmaker, Mapped, mapped_column, DeclarativeBase
 import dotenv
-from sqlalchemy import text
+from sqlalchemy import text, Integer, DateTime, ForeignKey, CheckConstraint, String
 import re
-from typing import List
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import Integer, DateTime, ForeignKey,CheckConstraint, String
 from datetime import datetime, date
-from sqlalchemy.orm import DeclarativeBase
-from fastapi.responses import StreamingResponse
 import asyncio
 import json
 from fastapi.encoders import jsonable_encoder
@@ -30,29 +25,118 @@ import os
 import base64
 from pydantic import BaseModel
 
+# 로깅 설정
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+)
+logger = logging.getLogger("lions_vote_manager")
+
 dotenv.load_dotenv()
 DATABASE_URL = os.getenv("dburl")
-candiNo = int(os.getenv("candiNo"))
-mode = int(os.getenv("mode"))
-engine = create_async_engine(
-    DATABASE_URL,
-    pool_pre_ping=True,
-    pool_timeout=10,
-    pool_recycle=1800)
+SESSION_SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "supersecretkey")
 
-async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+def get_candi_no() -> int:
+    try:
+        val = os.getenv("candiNo")
+        return int(val) if val is not None else 0
+    except (ValueError, TypeError):
+        return 0
 
-app = FastAPI()
+def get_mode() -> int:
+    try:
+        val = os.getenv("mode")
+        return int(val) if val is not None else 0
+    except (ValueError, TypeError):
+        return 0
 
-app.add_middleware(SessionMiddleware, secret_key="supersecretkey")
+candiNo = get_candi_no()
+mode = get_mode()
+
+# Fix SQLAlchemy asyncmy pool_pre_ping missing argument bug for older SQLAlchemy versions
+try:
+    from sqlalchemy.dialects.mysql.asyncmy import AsyncAdapt_asyncmy_connection
+    import inspect
+    sig = inspect.signature(AsyncAdapt_asyncmy_connection.ping)
+    param = sig.parameters.get("reconnect")
+    # Only patch if 'reconnect' parameter exists and has no default value (legacy SQLAlchemy)
+    if param is not None and param.default is inspect.Parameter.empty:
+        _orig_ping = AsyncAdapt_asyncmy_connection.ping
+        def _safe_ping(self, reconnect: bool = False):
+            return _orig_ping(self, False)
+        AsyncAdapt_asyncmy_connection.ping = _safe_ping
+except Exception:
+    pass
+
+if DATABASE_URL:
+    engine = create_async_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_timeout=10,
+        pool_recycle=1800
+    )
+    async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+else:
+    engine = None
+    async_session = None
+    logger.warning("환경 변수 'dburl'이 설정되지 않았습니다. .env 파일을 구성하세요.")
+
+app = FastAPI(title="Lions Vote Manager", version="1.0.0")
+
+app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET_KEY)
+
+ALLOWED_ORIGINS_RAW = os.getenv("ALLOWED_ORIGINS", "*")
+if ALLOWED_ORIGINS_RAW.strip() == "*":
+    ALLOWED_ORIGINS = ["*"]
+else:
+    ALLOWED_ORIGINS = [o.strip() for o in ALLOWED_ORIGINS_RAW.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-templates = Jinja2Templates(directory="templates", context_processors=[lambda request: {"session": request.session},],)
+class CompatibleJinja2Templates(Jinja2Templates):
+    """
+    Starlette 0.x / 1.x 하위 호환성을 제공하는 Jinja2Templates 래퍼.
+    구버전 형식: TemplateResponse("name.html", {"request": request, ...})
+    신버전 형식: TemplateResponse(request, "name.html", {...})
+    키워드 인자 형식: TemplateResponse(name="name.html", context={...})
+    모든 호출 패턴을 투명하게 지원합니다.
+    """
+    def TemplateResponse(self, *args: Any, **kwargs: Any):
+        if args and isinstance(args[0], str):
+            name = args[0]
+            context = args[1] if len(args) > 1 else kwargs.get("context", {})
+            status_code = args[2] if len(args) > 2 else kwargs.get("status_code", 200)
+            headers = args[3] if len(args) > 3 else kwargs.get("headers")
+            media_type = args[4] if len(args) > 4 else kwargs.get("media_type")
+            background = args[5] if len(args) > 5 else kwargs.get("background")
+            req = kwargs.get("request")
+            if req is None and isinstance(context, dict):
+                req = context.get("request")
+            return super().TemplateResponse(
+                request=req,
+                name=name,
+                context=context,
+                status_code=status_code,
+                headers=headers,
+                media_type=media_type,
+                background=background,
+            )
+        elif "name" in kwargs and "request" not in kwargs:
+            context = kwargs.get("context", {})
+            req = context.get("request") if isinstance(context, dict) else None
+            kwargs["request"] = req
+            return super().TemplateResponse(**kwargs)
+        return super().TemplateResponse(*args, **kwargs)
+
+templates = CompatibleJinja2Templates(
+    directory="templates",
+    context_processors=[lambda request: {"session": getattr(request, "session", {})},],
+)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.mount("/thumbnails", StaticFiles(directory="static/img/members/"), name="thumbnails")
 MEMBERPHOTO_DIR = "./static/img/members"
@@ -128,23 +212,24 @@ async def resize_image_if_needed(contents: bytes, max_bytes: int = 314572) -> by
     if len(contents) <= max_bytes:
         return contents
     image = Image.open(io.BytesIO(contents))
-    format = image.format if image.format else 'JPEG'
+    img_format = image.format if image.format else 'JPEG'
     quality = 85  # JPEG의 경우
+    resample_filter = getattr(getattr(Image, 'Resampling', Image), 'LANCZOS', Image.LANCZOS)
     for trial in range(10):
         buffer = io.BytesIO()
-        save_kwargs = {'format': format}
-        if format.upper() in ['JPEG', 'JPG']:
+        save_kwargs = {'format': img_format}
+        if img_format.upper() in ['JPEG', 'JPG']:
             save_kwargs['quality'] = quality
             save_kwargs['optimize'] = True
         image.save(buffer, **save_kwargs)
         data = buffer.getvalue()
         if len(data) <= max_bytes:
             return data
-        if format.upper() in ['JPEG', 'JPG'] and quality > 30:
+        if img_format.upper() in ['JPEG', 'JPG'] and quality > 30:
             quality -= 10
         else:
             w, h = image.size
-            image = image.resize((int(w * 0.9), int(h * 0.9)), Image.LANCZOS)
+            image = image.resize((int(w * 0.9), int(h * 0.9)), resample_filter)
     return data
 
 
@@ -186,27 +271,31 @@ def next_negative_index(event_no: int, directory: Path) -> int:
 
 
 async def get_db():
+    if async_session is None:
+        raise HTTPException(status_code=500, detail="Database is not configured. Please set 'dburl' in .env.")
     async with async_session() as session:
         yield session
 
 
-async def get_reservations(candino: int,db: AsyncSession):
+async def get_reservations(candino: int, db: AsyncSession):
     try:
         query = text("select * from voteReserv where attrib not like :attpatt and candino = :candino order by reservFrom")
         result = await db.execute(query, {"attpatt": "%XXX%", "candino": candino})
         reserv_list = result.fetchall()
         return reserv_list
-    except:
+    except Exception as e:
+        logger.error(f"Database query failed(RESERV_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(RESERV_LIST)")
 
 
-async def get_events(candino: int,db: AsyncSession):
+async def get_events(candino: int, db: AsyncSession):
     try:
         query = text("select * from voteEvent where attrib not like :attpatt and candino = :candino order by eventFrom")
         result = await db.execute(query, {"attpatt": "%XXX%", "candino": candino})
         reserv_list = result.fetchall()
         return reserv_list
-    except:
+    except Exception as e:
+        logger.error(f"Database query failed(Event_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(Event_LIST)")
 
 
@@ -216,17 +305,19 @@ async def get_apireserv(db: AsyncSession):
         result = await db.execute(query, {"attpatt": "%XXX%"})
         reserv_list = result.fetchall()
         return reserv_list
-    except:
+    except Exception as e:
+        logger.error(f"Database query failed(RESERV_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(RESERV_LIST)")
 
 
-async def get_club_reserv(clubno:int,db: AsyncSession):
+async def get_club_reserv(clubno: int, db: AsyncSession):
     try:
         query = text("SELECT * FROM voteReserv where attrib not like :attpatt and clubNo = :clubno")
         result = await db.execute(query, {"attpatt": "%XXX%", "clubno": clubno})
         reserv_list = result.fetchall()
         return reserv_list
     except Exception as e:
+        logger.error(f"Database query failed(RESERV_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(RESERV_LIST)")
 
 
@@ -241,7 +332,8 @@ async def get_circle_reserv(circleno: int, db: AsyncSession):
         """)
         result = await db.execute(query, {"attpatt": "%XXX%", "circleno": circleno})
         return result.mappings().all()
-    except Exception:
+    except Exception as e:
+        logger.error(f"Database query failed(CIRCLE_RESERV): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(RESERV_LIST)")
 
 
@@ -249,13 +341,27 @@ async def get_reserv_dtl(reservno: int, db: AsyncSession):
     query = text("""select a.reservNo, a.reservFrom, a.visitorCount, b.circleName, c.clubName, a.reservMemo, a.clubNo, a.circleNo, a.attrib from voteReserv a left join lionsCircle b on a.circleNo = b.circleNo left join lionsClub c on a.clubNo = c.clubNo where reservNo = :reservno""")
     result = await db.execute(query, {"reservno": reservno})
     row = result.fetchone()
-    result = {"reservNo": row[0], "reservFrom": row[1], "visitCnt": row[2], "reservMemo": row[5], "visitorName": (row[3] or row[4]), "clubNo": row[6], "circleNo": row[7], "attrib": row[8]}
-    return result
+    if not row:
+        raise HTTPException(status_code=404, detail=f"예약 번호 {reservno}를 찾을 수 없습니다.")
+    result_dict = {
+        "reservNo": row[0],
+        "reservFrom": row[1],
+        "visitCnt": row[2],
+        "reservMemo": row[5],
+        "visitorName": (row[3] or row[4]),
+        "clubNo": row[6],
+        "circleNo": row[7],
+        "attrib": row[8]
+    }
+    return result_dict
 
 
 async def get_club_dtl(clubno: int, db: AsyncSession):
     query = text("""select 
-    a.*,
+    a.clubNo,
+    a.clubName,
+    a.estDate,
+    a.regionNo,
     x.infoContent
 from lionsClub a
 left join (
@@ -280,20 +386,29 @@ left join (
             separator '\n'
         ) as infoContent
     from voteClubaddinfo
-    where attrib = :attr
+    where (attrib = :attr or attrib not like :attpatt)
       and infoContent is not null
       and trim(infoContent) <> ''
     group by clubNo
 ) x
     on a.clubNo = x.clubNo
 where a.clubNo = :clubno""")
-    result = await db.execute(query, {"clubno": clubno, "attr": "1000010000"})
+    result = await db.execute(query, {"clubno": clubno, "attr": "1000010000", "attpatt": "%XXX%"})
     row = result.fetchone()
+    if not row:
+        return {"clubNo": clubno, "clubName": "", "estDate": "", "regionNo": "", "memberCount": 0, "infoContent": ""}
     query2 = text("""select count(*) from lionsMember where clubNo = :clubno""")
     result2 = await db.execute(query2, {"clubno": clubno})
     row2 = result2.fetchone()
-    result = {"clubNo": row[0], "clubName": row[1], "estDate": row[2], "regionNo": row[3], "memberCount": row2[0], "infoContent": row[11]}
-    return result
+    member_cnt = row2[0] if row2 else 0
+    return {
+        "clubNo": row[0],
+        "clubName": row[1],
+        "estDate": row[2],
+        "regionNo": row[3],
+        "memberCount": member_cnt,
+        "infoContent": row[4] or ""
+    }
 
 
 async def get_visitors(reservno: int, db: AsyncSession):
@@ -311,7 +426,7 @@ async def get_clubmembers(clubno:int,db: AsyncSession):
         member_list = result.fetchall()
         return member_list
     except Exception as e:
-        print(e)
+        logger.error(f"Database query failed(CLUBMEMBER_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(CLUBMEMBER_LIST)")
 
 
@@ -320,10 +435,9 @@ async def get_memberdtl(memberno:int,db: AsyncSession):
         query = text("SELECT a.memberNo, a.memberName, a.rankNo, a.clubNo FROM lionsMember a where a.memberNo = :memberno")
         result = await db.execute(query, {"memberno": memberno})
         member_dtl = result.fetchone()
-        print(member_dtl)
         return member_dtl
     except Exception as e:
-        print(e)
+        logger.error(f"Database query failed(MEMBER_DETAIL): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(MEMBER_DETAIL)")
 
 
@@ -334,7 +448,7 @@ async def get_clubdtl(clubno:int,db: AsyncSession):
         clubdtl = result.fetchone()
         return clubdtl
     except Exception as e:
-        print(e)
+        logger.error(f"Database query failed(CLUB_DETAIL): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(CLUB_DETAIL)")
 
 
@@ -345,7 +459,7 @@ async def get_allmembers(db: AsyncSession):
         member_list = result.fetchall()
         return member_list
     except Exception as e:
-        print(e)
+        logger.error(f"Database query failed(ALLMEMBER_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(ALLMEMBER_LIST)")
 
 
@@ -358,7 +472,7 @@ async def get_distmembers(db: AsyncSession):
         member_list = result.fetchall()
         return member_list
     except Exception as e:
-        print(e)
+        logger.error(f"Database query failed(DISTMEMBER_LIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(ALLMEMBER_LIST)")
 
 
@@ -368,7 +482,8 @@ async def get_clublist(db: AsyncSession):
         result = await db.execute(query, {"attpatt": "%XXX%"})
         club_list = result.fetchall()
         return club_list
-    except:
+    except Exception as e:
+        logger.error(f"Database query failed(CLUBLIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(CLUBLIST)")
 
 
@@ -378,7 +493,8 @@ async def get_ranklist(db: AsyncSession):
         result = await db.execute(query, {"attpatt": "1000010000"})
         rank_list = result.fetchall()
         return rank_list
-    except:
+    except Exception as e:
+        logger.error(f"Database query failed(RANKLIST): {e}")
         raise HTTPException(status_code=500, detail="Database query failed(RANKLIST)")
 
 
@@ -486,7 +602,7 @@ async def favicon():
 
 @app.api_route("/", response_class=HTMLResponse, methods=["GET", "POST"])
 async def login_form(request: Request):
-    if mode == 1:
+    if get_mode() == 1:
         return RedirectResponse(url="/new_page", status_code=303)
     else:
         if not request.session.get("vote_user_No"):
@@ -496,7 +612,7 @@ async def login_form(request: Request):
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_get(request: Request, next: str = Query(default="/success")):
-    if mode == 1:
+    if get_mode() == 1:
         return RedirectResponse(url="/new_page", status_code=303)
 
     return templates.TemplateResponse("login/login.html", {"request": request, "next": next})
@@ -565,14 +681,14 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)):
 
 @app.get("/reservation", response_class=HTMLResponse)
 async def reservations(request: Request, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reservs = await get_reservations(candino,db)
     return templates.TemplateResponse("reserv/resume.html", {"request": request, "reservations": reservs})
 
 
 @app.get("/eventcal", response_class=HTMLResponse)
 async def eventcal(request: Request, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reservs = await get_reservations(candino,db)
     return templates.TemplateResponse("reserv/eventcal.html", {"request": request, "reservations": reservs})
 
@@ -585,14 +701,14 @@ async def circle_reservs(circleno: int, db: AsyncSession = Depends(get_db)):
 
 @app.get("/reserv_new/{dateno}", response_class=HTMLResponse)
 async def new_reservations(request: Request, dateno: str, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     clubs = await get_clublist(db)
     return templates.TemplateResponse("reserv/new_reserv.html", {"request": request, "candino": candino, "dateno": dateno, "clubs": clubs})
 
 
 @app.get("/event_new/{dateno}", response_class=HTMLResponse)
 async def new_event(request: Request, dateno: str, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     clubs = await get_clublist(db)
     return templates.TemplateResponse("reserv/new_event.html", {"request": request, "candino": candino, "dateno": dateno, "clubs": clubs})
 
@@ -680,16 +796,16 @@ async def cancl_arrive_reservations(reservno: int, db: AsyncSession = Depends(ge
 
 
 @app.get("/reserv_newclub/{clubno}/{dateno}", response_class=HTMLResponse)
-async def new_reservations(request: Request,clubno:int ,dateno: str, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+async def new_reservations_club(request: Request,clubno:int ,dateno: str, db: AsyncSession = Depends(get_db)):
+    candino = get_candi_no()
     cmembers = await get_clubmembers(clubno,db)
     reservs = await get_club_reserv(clubno,db)
     return templates.TemplateResponse("reserv/new_reserv_club.html", {"request": request, "candino": candino, "dateno": dateno, "clubno": clubno, "cmembers": cmembers, "reservs": reservs})
 
 
 @app.get("/reserv_newcircle/{dateno}", response_class=HTMLResponse)
-async def new_reservations(request: Request,dateno: str, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+async def new_reservations_circle(request: Request,dateno: str, db: AsyncSession = Depends(get_db)):
+    candino = get_candi_no()
     members = await get_distmembers(db)
     circlelist = await get_circlelist(db)
     return templates.TemplateResponse("reserv/new_reserv_cirl.html", {"request": request, "candino": candino, "dateno": dateno, "members": members, "circles": circlelist})
@@ -697,7 +813,7 @@ async def new_reservations(request: Request,dateno: str, db: AsyncSession = Depe
 
 @app.get("/event_newclub/{clubno}/{dateno}", response_class=HTMLResponse)
 async def new_eventclubs(request: Request,clubno:int ,dateno: str, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     cmembers = await get_clubmembers(clubno,db)
     reservs = await get_club_reserv(clubno,db)
     return templates.TemplateResponse("reserv/new_event_club.html", {"request": request, "candino": candino, "dateno": dateno, "clubno": clubno, "cmembers": cmembers, "reservs": reservs})
@@ -705,7 +821,7 @@ async def new_eventclubs(request: Request,clubno:int ,dateno: str, db: AsyncSess
 
 @app.get("/event_newcircle/{dateno}", response_class=HTMLResponse)
 async def new_eventclicle(request: Request,dateno: str, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     members = await get_distmembers(db)
     circlelist = await get_circlelist(db)
     return templates.TemplateResponse("reserv/new_event_cirl.html", {"request": request, "candino": candino, "dateno": dateno, "members": members, "circles": circlelist})
@@ -759,7 +875,7 @@ async def history(request: Request):
 
 
 @app.get("/guestbook", response_class=HTMLResponse)
-async def history(request: Request):
+async def guestbook(request: Request):
     hist_dir = "static/img/gstbook"
     def natural_sort_key(s):
         return [int(text) if text.isdigit() else text.lower() for text in re.split(r'(\d+)', s)]
@@ -804,7 +920,7 @@ async def success(request: Request):
 
 
 @app.get("/noname", response_class=HTMLResponse)
-async def success(request: Request):
+async def noname(request: Request):
     return templates.TemplateResponse(
         "index/index.html", {"request": request, "user_No": request.session.get("user_No")}
     )
@@ -814,13 +930,13 @@ async def success(request: Request):
 async def view_visitors(request: Request, db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reservs = await get_reservations(candino, db)
     return templates.TemplateResponse("view/template_candi.html", {"request": request, "session": dict(request.session), "reservations": reservs})
 
 
 @app.get("/view_reservdtl/{reservno}", response_class=HTMLResponse)
-async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
+async def view_reservdtl(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
     reserv_dtl = await get_reserv_dtl(reservno, db)
@@ -833,10 +949,10 @@ async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depend
 
 
 @app.get("/view_reservdtl_candi/{reservno}", response_class=HTMLResponse)
-async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
+async def view_reservdtl_candi(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reserv_dtl = await get_reserv_dtl(reservno, db)
     circleno = reserv_dtl["circleNo"]
     clubno = reserv_dtl["clubNo"]
@@ -854,10 +970,10 @@ async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depend
 
 
 @app.get("/view_reservdtl_candi2/{reservno}", response_class=HTMLResponse)
-async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
+async def view_reservdtl_candi2(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reserv_dtl = await get_reserv_dtl(reservno, db)
     circleno = reserv_dtl["circleNo"]
     clubno = reserv_dtl["clubNo"]
@@ -875,10 +991,10 @@ async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depend
 
 
 @app.get("/view_clubdtl_candi/{clubno}", response_class=HTMLResponse)
-async def view_clubdtl(request: Request,clubno:int ,db: AsyncSession = Depends(get_db)):
+async def view_clubdtl_candi(request: Request,clubno:int ,db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     cmembers = await get_clubmembers(clubno, db) if clubno else []
     if clubno:
         clubdtl = await get_club_dtl(clubno, db)
@@ -889,10 +1005,10 @@ async def view_clubdtl(request: Request,clubno:int ,db: AsyncSession = Depends(g
 
 
 @app.get("/view_reservdtl_aide/{reservno}", response_class=HTMLResponse)
-async def view_visitors(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
+async def view_reservdtl_aide(request: Request,reservno:int ,db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reserv_dtl = await get_reserv_dtl(reservno, db)
     circleno = reserv_dtl["circleNo"]
     clubno = reserv_dtl["clubNo"]
@@ -939,7 +1055,7 @@ async def view_candi(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/viewer/club_view", response_class=HTMLResponse)
-async def view_candi(request: Request, db: AsyncSession = Depends(get_db)):
+async def view_club(request: Request, db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
     rows = await get_apireserv(db)
@@ -994,14 +1110,14 @@ async def view_aide(request: Request, db: AsyncSession = Depends(get_db)):
 
 @app.get("/viewer/history_view", response_class=HTMLResponse)
 async def view_history(request: Request, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reservs = await get_reservations(candino, db)
     return templates.TemplateResponse("templete/history_view.html", {"request": request, "reservations": reservs})
 
 
 @app.get("/viewer/vision_view", response_class=HTMLResponse)
 async def view_vision(request: Request, db: AsyncSession = Depends(get_db)):
-    candino = int(os.getenv("candiNo"))
+    candino = get_candi_no()
     reservs = await get_reservations(candino, db)
     return templates.TemplateResponse("templete/vision_view.html", {"request": request, "reservations": reservs})
 
@@ -1284,7 +1400,8 @@ async def insertcontact(request: Request, db: AsyncSession = Depends(get_db)):
     dwriter1 = form_data.get("dwriter1")
     dwriter2 = form_data.get("dwriter2")
     query = text(
-        f"INSERT INTO voteContact (contactTitle, contactContent, writerRank, writerName) values (:doctitle,:docconts,:dwriter1,:dwriter2) ")
+        "INSERT INTO voteContact (contactTitle, contactContent, writerRank, writerName) values (:doctitle,:docconts,:dwriter1,:dwriter2) "
+    )
     await db.execute(query, {"doctitle": doctitle, "docconts": docconts,
                              "dwriter1": dwriter1, "dwriter2": dwriter2})
     await db.commit()
@@ -1295,10 +1412,11 @@ async def insertinfo(request: Request,clubno ,db: AsyncSession = Depends(get_db)
     form_data = await request.form()
     info = form_data.get("clubaddinfo")
     query = text(
-        f"UPDATE voteClubaddinfo set attrib = :att , modDate = :nowt where clubNo = :clubno and infoType = :infotype ")
+        "UPDATE voteClubaddinfo set attrib = :att , modDate = :nowt where clubNo = :clubno and infoType = :infotype "
+    )
     await db.execute(query, {"att": "XXXUPXXXUP", "nowt": datetime.now(),"clubno":clubno,"infotype":"AINFO"})
     await db.commit()
-    ql = text(f"INSERT INTO voteClubaddinfo (clubNo, infoContent) values (:clubno,:infoc)")
+    ql = text("INSERT INTO voteClubaddinfo (clubNo, infoContent, infoType) values (:clubno,:infoc,'AINFO')")
     await db.execute(ql, {"clubno": clubno, "infoc": info})
     await db.commit()
     return JSONResponse(content={"message": "성공적으로 저장되었습니다.", "redirect_url": "/manage_clubs"})
@@ -1310,7 +1428,8 @@ async def insertnote(request: Request, db: AsyncSession = Depends(get_db)):
     docconts = form_data.get("dcontent")
     ntype = form_data.get("ntype")
     query = text(
-        f"INSERT INTO voteNote (noteTitle, noteContents, noteType) values (:doctitle,:docconts,:ntype) ")
+        "INSERT INTO voteNote (noteTitle, noteContents, noteType) values (:doctitle,:docconts,:ntype) "
+    )
     await db.execute(query, {"doctitle": doctitle, "docconts": docconts,"ntype":ntype})
     await db.commit()
     return JSONResponse(content={"message": "성공적으로 저장되었습니다.", "redirect_url": "/"})
@@ -1324,7 +1443,8 @@ async def updatenote(request: Request,noteno:int ,db: AsyncSession = Depends(get
     ntype = form_data.get("ntype")
     rdir = ""
     query = text(
-        f"UPDATE voteNote set noteTitle = :doctitle, noteContents = :docconts where noteNo = :noteno")
+        "UPDATE voteNote set noteTitle = :doctitle, noteContents = :docconts where noteNo = :noteno"
+    )
     await db.execute(query, {"doctitle": doctitle, "docconts": docconts,"noteno":noteno})
     await db.commit()
     if ntype == 'CANDI':
@@ -1337,22 +1457,11 @@ async def updatenote(request: Request,noteno:int ,db: AsyncSession = Depends(get
 @app.api_route("/done_contact/{contactno}", methods=["POST"])
 async def donecontact(request: Request,contactno:int ,db: AsyncSession = Depends(get_db)):
     query = text(
-        f"UPDATE voteContact set attrib = :upd , modDate = :now where contactNo = :contactno ")
+        "UPDATE voteContact set attrib = :upd , modDate = :now where contactNo = :contactno "
+    )
     await db.execute(query, {"upd": '1DONE1DONE', "now": datetime.now(), "contactno": contactno})
     await db.commit()
     return JSONResponse(content={"message": "성공적으로 저장되었습니다.", "redirect_url": "/contact_list"})
-
-
-@app.api_route("/done_reserv/{reservno}", methods=["POST"])
-async def donereserv(request: Request, reservno: int, db: AsyncSession = Depends(get_db)):
-    query = text(
-        f"UPDATE voteReserv set attrib = :upd , modDate = :now where reservNo = :reservno ")
-    await db.execute(query, {"upd": '1DONE1DONE', "now": datetime.now(), "reservno": reservno})
-    await db.commit()
-    reserv_dict = {"reservNo": reservno, "reservFrom": '', "visitCnt": ''}
-    await hub.broadcast("reserv_updated", reserv_dict)
-
-    return JSONResponse(content={"message": "성공적으로 저장되었습니다."})
 
 
 @app.get("/contact_list", response_class=HTMLResponse)
@@ -1463,7 +1572,7 @@ async def manageclubs(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/new_member", response_class=HTMLResponse)
-async def newmember(request: Request, club_id: Optional[int] = None, db: AsyncSession = Depends(get_db)):
+async def new_member_page(request: Request, club_id: Optional[int] = None, db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
     clubs = await get_clublist(db)
@@ -1478,7 +1587,7 @@ async def newmember(request: Request, club_id: Optional[int] = None, db: AsyncSe
 
 
 @app.get("/edit_member/{memberno}", response_class=HTMLResponse)
-async def newmember(request: Request, memberno: Optional[int] = None, club_id: Optional[int] = None,
+async def edit_member_page(request: Request, memberno: Optional[int] = None, club_id: Optional[int] = None,
                     db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
@@ -1496,7 +1605,7 @@ async def newmember(request: Request, memberno: Optional[int] = None, club_id: O
 
 
 @app.get("/edit_club/{clubno}", response_class=HTMLResponse)
-async def newmember(request: Request, clubno: Optional[int] = None, db: AsyncSession = Depends(get_db)):
+async def edit_club_page(request: Request, clubno: Optional[int] = None, db: AsyncSession = Depends(get_db)):
     if not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
     clubdtl = await get_clubdtl(clubno, db)
@@ -1507,13 +1616,14 @@ async def newmember(request: Request, clubno: Optional[int] = None, db: AsyncSes
 
 
 @app.api_route("/member_insert/", methods=["POST"])
-async def insertcontact(request: Request, db: AsyncSession = Depends(get_db)):
+async def insert_member(request: Request, db: AsyncSession = Depends(get_db)):
     form_data = await request.form()
     membername = form_data.get("membername")
     clubno = form_data.get("memberclub")
     rankno = form_data.get("memberrank")
     query = text(
-        f"INSERT INTO lionsMember (memberName, clubNo, rankNo) values (:mname,:mclub,:mrank) ")
+        "INSERT INTO lionsMember (memberName, clubNo, rankNo) values (:mname,:mclub,:mrank) "
+    )
     await db.execute(query, {"mname": membername, "mclub": clubno,
                              "mrank": rankno})
     await db.commit()
@@ -1521,13 +1631,14 @@ async def insertcontact(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @app.api_route("/member_update/{memberno}", methods=["POST"])
-async def insertcontact(request: Request, memberno: int, db: AsyncSession = Depends(get_db)):
+async def update_member(request: Request, memberno: int, db: AsyncSession = Depends(get_db)):
     form_data = await request.form()
     membername = form_data.get("membername")
     clubno = form_data.get("memberclub")
     rankno = form_data.get("memberrank")
     query = text(
-        f"UPDATE lionsMember SET memberName = :mname, clubNo = :mclub, rankNo = :mrank where memberNo = :memberno ")
+        "UPDATE lionsMember SET memberName = :mname, clubNo = :mclub, rankNo = :mrank where memberNo = :memberno "
+    )
     await db.execute(query, {"mname": membername, "mclub": clubno, "mrank": rankno, "memberno": memberno})
     await db.commit()
     return JSONResponse(content={"message": "성공적으로 저장되었습니다.", "redirect_url": f"/manage_cmembers?clubno={clubno}"})
@@ -1746,9 +1857,11 @@ async def rotate_ephoto(filename: str):
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
     try:
+        rotate_method = getattr(getattr(Image, 'Transpose', Image), 'ROTATE_270', Image.ROTATE_270)
         with Image.open(file_path) as img:
-            rotated = img.transpose(Image.ROTATE_270)
-            rotated.save(file_path)
+            rotated = img.transpose(rotate_method)
+            rotated.load()
+        rotated.save(file_path)
 
         import time
         return JSONResponse({
@@ -1756,6 +1869,7 @@ async def rotate_ephoto(filename: str):
             "url": f"/static/img/event_photos/{filename}?t={int(time.time())}"
         })
     except Exception as e:
+        logger.error(f"Error rotating event photo {filename}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1765,9 +1879,11 @@ async def rotate_guestbook(filename: str):
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
     try:
+        rotate_method = getattr(getattr(Image, 'Transpose', Image), 'ROTATE_270', Image.ROTATE_270)
         with Image.open(file_path) as img:
-            rotated = img.transpose(Image.ROTATE_270)
-            rotated.save(file_path)
+            rotated = img.transpose(rotate_method)
+            rotated.load()
+        rotated.save(file_path)
 
         import time
         return JSONResponse({
@@ -1775,6 +1891,7 @@ async def rotate_guestbook(filename: str):
             "url": f"/static/img/gstbook/{filename}?t={int(time.time())}"
         })
     except Exception as e:
+        logger.error(f"Error rotating guestbook photo {filename}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/upload_ephoto", response_class=HTMLResponse)
@@ -1880,7 +1997,7 @@ async def upload_member_photo_batch(photo: UploadFile = File(...)):
 
 @app.get("/new_page", response_class=HTMLResponse)
 async def new_page(request: Request, db: AsyncSession = Depends(get_db)):
-    if mode != 1 and not request.session.get("vote_user_No"):
+    if get_mode() != 1 and not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
     return templates.TemplateResponse("mypage/index.html", {"request": request})
 

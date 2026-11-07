@@ -264,7 +264,7 @@
                     {% set org = v[2] %}
                     {% set title = v[3] %}
 
-                    <div class="person-card">
+                    <div class="person-card" data-member-no="{{ memberNo }}" data-name="{{ name }}" data-org="{{ org or '' }}" data-title="{{ title or '' }}" onclick="openMemberPhotoFromEl(this)" title="탭하여 사진 크게보기">
                         <div class="avatar">
                             <img
                                     src="/static/img/members/mphoto_{{ memberNo }}.png"
@@ -310,6 +310,7 @@
 </main>
 
 {% include '/common/footer.html' %}
+{% include '/common/member_photo_modal.html' %}
 {% include '/common/adscript.html' %}
 
 <script>
