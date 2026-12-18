@@ -4,7 +4,8 @@ from collections import defaultdict
 import logging
 from fastapi.templating import Jinja2Templates
 from fastapi import UploadFile, File, Body, Query, FastAPI, Request, Depends, HTTPException, Form, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from urllib.parse import quote
 import shutil
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -2000,6 +2001,181 @@ async def new_page(request: Request, db: AsyncSession = Depends(get_db)):
     if get_mode() != 1 and not request.session.get("vote_user_No"):
         return RedirectResponse(url="/login", status_code=303)
     return templates.TemplateResponse("mypage/index.html", {"request": request})
+
+
+# ==============================================================
+# 디지털 명함 (반응형 프로필 + vCard + QR/NFC + PWA)
+# ==============================================================
+
+def _escape_vcard_value(val: str) -> str:
+    if not val:
+        return ""
+    return (
+        str(val)
+        .replace("\\", "\\\\")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+    )
+
+
+def get_default_card_profile(request: Request) -> dict:
+    base_url = str(request.base_url).rstrip("/")
+    card_url = f"{base_url}/card"
+    return {
+        "memberNo": None,
+        "isPrimary": True,
+        "name": os.getenv("CARD_NAME", "전희충"),
+        "displayName": os.getenv("CARD_DISPLAY_NAME", "전희충 L"),
+        "org": os.getenv("CARD_ORG", "국제라이온스협회 355-A(부산)지구"),
+        "club": os.getenv("CARD_CLUB", "부산세종라이온스클럽"),
+        "title": os.getenv("CARD_TITLE", "2026-2027회기 제2부총재"),
+        "slogan": os.getenv("CARD_SLOGAN", "봉사 · 신뢰 · 화합"),
+        "phone": os.getenv("CARD_PHONE", ""),
+        "email": os.getenv("CARD_EMAIL", ""),
+        "website": os.getenv("CARD_WEBSITE", base_url),
+        "address": os.getenv("CARD_ADDRESS", "부산광역시"),
+        "photoUrl": os.getenv("CARD_PHOTO_URL", "/static/assets/hcjeon_catch.png"),
+        "careers": [
+            "신라대학교 명예 경영학 박사",
+            "(주)대웅이티 대표이사 / 디더블유이티 대표",
+            "2025-2026 지역·기획부총재회 창립회장",
+            "2024-2025 지대·명예위원장회 창립회장",
+            "2023-2024 총재자문회 창립회장",
+        ],
+        "cardUrl": card_url,
+        "vcardUrl": "/card/vcard",
+    }
+
+
+def build_vcard_content(profile: dict) -> str:
+    name = _escape_vcard_value(profile.get("name", ""))
+    org_parts = [p for p in [profile.get("org"), profile.get("club")] if p]
+    org = _escape_vcard_value(" / ".join(org_parts))
+    title = _escape_vcard_value(profile.get("title", ""))
+    slogan = profile.get("slogan", "")
+    note_text = f"{slogan} | {profile.get('cardUrl', '')}".strip(" |")
+
+    lines = [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        f"N;CHARSET=UTF-8:{name};;;;",
+        f"FN;CHARSET=UTF-8:{_escape_vcard_value(profile.get('displayName') or profile.get('name', ''))}",
+    ]
+    if org:
+        lines.append(f"ORG;CHARSET=UTF-8:{org}")
+    if title:
+        lines.append(f"TITLE;CHARSET=UTF-8:{title}")
+    if profile.get("phone"):
+        lines.append(f"TEL;TYPE=CELL,VOICE:{profile['phone']}")
+    if profile.get("email"):
+        lines.append(f"EMAIL;TYPE=INTERNET,WORK:{profile['email']}")
+    if profile.get("address"):
+        lines.append(f"ADR;CHARSET=UTF-8;TYPE=WORK:;;{_escape_vcard_value(profile['address'])};;;;")
+    if profile.get("cardUrl"):
+        lines.append(f"URL:{profile['cardUrl']}")
+    if note_text:
+        lines.append(f"NOTE;CHARSET=UTF-8:{_escape_vcard_value(note_text)}")
+    lines.append("END:VCARD")
+    return "\r\n".join(lines) + "\r\n"
+
+
+async def get_member_card_profile(member_no: int, db: AsyncSession, request: Request) -> Optional[dict]:
+    query = text(
+        """
+        SELECT a.memberNo, a.memberName, c.clubName, b.rankTitlekor
+        FROM lionsMember a
+        LEFT JOIN lionsRank b ON a.rankNo = b.rankNo
+        LEFT JOIN lionsClub c ON a.clubNo = c.clubNo
+        WHERE a.memberNo = :memberno
+        """
+    )
+    result = await db.execute(query, {"memberno": member_no})
+    row = result.fetchone()
+    if not row:
+        return None
+
+    m_no, m_name, club_name, rank_title = row[0], row[1], row[2] or "", row[3] or "라이온"
+    photo_file = Path(MEMBERPHOTO_DIR) / f"mphoto_{m_no}.png"
+    photo_url = f"/static/img/members/mphoto_{m_no}.png" if photo_file.exists() else "/static/img/members/defaultphoto.png"
+    base_url = str(request.base_url).rstrip("/")
+
+    return {
+        "memberNo": m_no,
+        "isPrimary": False,
+        "name": m_name,
+        "displayName": f"{m_name} L",
+        "org": "국제라이온스협회 355-A(부산)지구",
+        "club": club_name,
+        "title": rank_title,
+        "slogan": "We Serve · 봉사 · 신뢰 · 화합",
+        "phone": "",
+        "email": "",
+        "website": base_url,
+        "address": "부산광역시",
+        "photoUrl": photo_url,
+        "careers": [
+            f"소속 클럽: {club_name}" if club_name else "국제라이온스협회 355-A(부산)지구",
+            f"직책: {rank_title}",
+        ],
+        "cardUrl": f"{base_url}/card/{m_no}",
+        "vcardUrl": f"/card/{m_no}/vcard",
+    }
+
+
+@app.get("/sw.js")
+async def service_worker():
+    sw_path = Path("static/sw.js")
+    if not sw_path.exists():
+        raise HTTPException(status_code=404, detail="Service worker not found")
+    return FileResponse(
+        sw_path,
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
+@app.get("/card", response_class=HTMLResponse)
+async def digital_card_primary(request: Request):
+    profile = get_default_card_profile(request)
+    return templates.TemplateResponse("view/digital_card.html", {"request": request, "profile": profile})
+
+
+@app.get("/card/vcard")
+async def download_primary_vcard(request: Request):
+    profile = get_default_card_profile(request)
+    vcf = build_vcard_content(profile)
+    filename = f"{profile['name']}_디지털명함.vcf"
+    encoded = quote(filename)
+    return Response(
+        content=vcf.encode("utf-8"),
+        media_type="text/vcard; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename=\"card.vcf\"; filename*=UTF-8''{encoded}"},
+    )
+
+
+@app.get("/card/{member_no}", response_class=HTMLResponse)
+async def digital_card_member(request: Request, member_no: int, db: AsyncSession = Depends(get_db)):
+    profile = await get_member_card_profile(member_no, db, request)
+    if not profile:
+        raise HTTPException(status_code=404, detail="회원 정보를 찾을 수 없습니다.")
+    return templates.TemplateResponse("view/digital_card.html", {"request": request, "profile": profile})
+
+
+@app.get("/card/{member_no}/vcard")
+async def download_member_vcard(request: Request, member_no: int, db: AsyncSession = Depends(get_db)):
+    profile = await get_member_card_profile(member_no, db, request)
+    if not profile:
+        raise HTTPException(status_code=404, detail="회원 정보를 찾을 수 없습니다.")
+    vcf = build_vcard_content(profile)
+    filename = f"{profile['name']}_디지털명함.vcf"
+    encoded = quote(filename)
+    return Response(
+        content=vcf.encode("utf-8"),
+        media_type="text/vcard; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename=\"member_{member_no}.vcf\"; filename*=UTF-8''{encoded}"},
+    )
 
 
 if __name__ == "__main__":

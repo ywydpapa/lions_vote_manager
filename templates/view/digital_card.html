@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    {% include '/common/header.html' %}
+    <title>{{ profile.displayName }} - 디지털 명함</title>
+    <style>
+        :root {
+            --lions-purple: #5c2a8a;
+            --lions-purple-dark: #411b64;
+            --lions-gold: #c5a059;
+            --lions-bg: #f6f4fa;
+        }
+        body {
+            background: linear-gradient(180deg, #f3eef9 0%, #ffffff 45%, #f8f9fa 100%);
+            font-family: 'Plus Jakarta Sans', 'Pretendard', 'Noto Sans KR', sans-serif;
+            min-height: 100vh;
+        }
+        .digital-card-shell {
+            max-width: 520px;
+            margin: 0 auto;
+        }
+        .biz-card {
+            position: relative;
+            border: 0;
+            border-radius: 1.5rem;
+            overflow: hidden;
+            background: #fff;
+            box-shadow: 0 1rem 2.5rem rgba(92, 42, 138, 0.14);
+        }
+        .biz-card-hero {
+            position: relative;
+            background: linear-gradient(135deg, var(--lions-purple) 0%, var(--lions-purple-dark) 100%);
+            color: #fff;
+            padding: 2rem 1.5rem 4.25rem;
+            text-align: center;
+        }
+        .biz-card-hero::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background-image: url('/static/assets/watermark_back_nobagr_sm.png');
+            background-repeat: no-repeat;
+            background-position: center;
+            background-size: 65%;
+            opacity: 0.08;
+            pointer-events: none;
+        }
+        .slogan-pill {
+            display: inline-block;
+            border: 1px solid rgba(197, 160, 89, 0.65);
+            background: rgba(255, 255, 255, 0.1);
+            color: #f6e7c4;
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            padding: 0.35rem 0.9rem;
+            border-radius: 999px;
+            margin-bottom: 0.75rem;
+        }
+        .avatar-frame {
+            width: 132px;
+            height: 132px;
+            margin: -4.1rem auto 1rem;
+            border-radius: 999px;
+            padding: 4px;
+            background: linear-gradient(135deg, var(--lions-gold), #f3dc9f);
+            box-shadow: 0 0.75rem 1.5rem rgba(0, 0, 0, 0.16);
+            position: relative;
+            z-index: 2;
+        }
+        .avatar-frame img {
+            width: 100%;
+            height: 100%;
+            border-radius: 999px;
+            object-fit: cover;
+            object-position: top center;
+            background: #f8f9fa;
+            display: block;
+        }
+        .btn-lions-primary {
+            background: linear-gradient(135deg, var(--lions-purple), var(--lions-purple-dark));
+            border: 0;
+            color: #fff;
+        }
+        .btn-lions-primary:hover, .btn-lions-primary:focus {
+            background: linear-gradient(135deg, var(--lions-purple-dark), #2f1249);
+            color: #fff;
+        }
+        .btn-lions-outline {
+            border: 1.5px solid rgba(92, 42, 138, 0.25);
+            color: var(--lions-purple);
+            background: #fff;
+        }
+        .btn-lions-outline:hover {
+            border-color: var(--lions-purple);
+            background: #f8f4fc;
+            color: var(--lions-purple-dark);
+        }
+        .quick-action-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.65rem;
+        }
+        .info-chip {
+            background: #f8f6fb;
+            border-radius: 0.9rem;
+            padding: 0.85rem 1rem;
+        }
+        .career-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+        .career-list li {
+            position: relative;
+            padding-left: 1.15rem;
+            margin-bottom: 0.45rem;
+            font-size: 0.92rem;
+            color: #495057;
+        }
+        .career-list li::before {
+            content: "✠";
+            position: absolute;
+            left: 0;
+            top: 0;
+            color: var(--lions-gold);
+            font-size: 0.82rem;
+        }
+        #qrCodeContainer canvas, #qrCodeContainer img {
+            margin: 0 auto;
+            border-radius: 0.75rem;
+            padding: 0.75rem;
+            background: #fff;
+            border: 1px solid #eee;
+        }
+        @media (max-width: 576px) {
+            .biz-card-hero { padding: 1.75rem 1.1rem 3.9rem; }
+        }
+    </style>
+</head>
+<body class="d-flex flex-column">
+<main class="flex-shrink-0">
+    {% include '/common/topnav.html' %}
+
+    <div class="container px-3 px-sm-4 py-4 py-md-5">
+        <div class="digital-card-shell">
+            <div class="card biz-card">
+                <!-- 상단 브랜드 히어로 -->
+                <div class="biz-card-hero">
+                    <div class="slogan-pill">{{ profile.slogan }}</div>
+                    <div class="small opacity-75 fw-semibold">{{ profile.org }}</div>
+                    <div class="fw-bold mt-1" style="color: #f4d898;">{{ profile.title }}</div>
+                </div>
+
+                <!-- 프로필 본문 -->
+                <div class="card-body px-3 px-sm-4 pb-4 pt-0">
+                    <div class="avatar-frame">
+                        <img src="{{ profile.photoUrl }}"
+                             alt="{{ profile.displayName }}"
+                             onerror="this.onerror=null; this.src='/static/img/members/defaultphoto.png';">
+                    </div>
+
+                    <div class="text-center mb-4">
+                        <h1 class="h2 fw-bolder text-dark mb-1">{{ profile.displayName }}</h1>
+                        {% if profile.club %}
+                        <p class="text-muted fw-semibold mb-0">{{ profile.club }}</p>
+                        {% endif %}
+                    </div>
+
+                    <!-- 핵심 원터치 액션 -->
+                    <div class="d-grid gap-2 mb-3">
+                        <a href="{{ profile.vcardUrl }}" class="btn btn-lions-primary btn-lg rounded-pill fw-bold py-3 shadow-sm">
+                            <i class="bi bi-person-plus-fill me-2"></i>스마트폰 연락처에 저장 (.vcf)
+                        </a>
+                    </div>
+
+                    <div class="quick-action-grid mb-4">
+                        {% if profile.phone %}
+                        <a href="tel:{{ profile.phone }}" class="btn btn-lions-outline rounded-pill py-2 fw-semibold">
+                            <i class="bi bi-telephone-fill me-1"></i>전화 걸기
+                        </a>
+                        {% endif %}
+                        {% if profile.email %}
+                        <a href="mailto:{{ profile.email }}" class="btn btn-lions-outline rounded-pill py-2 fw-semibold">
+                            <i class="bi bi-envelope-fill me-1"></i>이메일
+                        </a>
+                        {% endif %}
+                        <button type="button" class="btn btn-lions-outline rounded-pill py-2 fw-semibold" onclick="openQrModal()">
+                            <i class="bi bi-qr-code me-1"></i>QR 코드
+                        </button>
+                        <button type="button" class="btn btn-lions-outline rounded-pill py-2 fw-semibold" onclick="shareCard()">
+                            <i class="bi bi-share-fill me-1"></i>명함 공유
+                        </button>
+                        <button type="button" class="btn btn-lions-outline rounded-pill py-2 fw-semibold" onclick="copyCardUrl()">
+                            <i class="bi bi-link-45deg me-1"></i>NFC/URL 복사
+                        </button>
+                        <button type="button" id="btnWriteNfc" class="btn btn-lions-outline rounded-pill py-2 fw-semibold d-none" onclick="writeNfcTag()">
+                            <i class="bi bi-broadcast me-1"></i>NFC 태그 기록
+                        </button>
+                        <button type="button" id="btnInstallPwa" class="btn btn-outline-secondary rounded-pill py-2 fw-semibold d-none" onclick="installPwa()">
+                            <i class="bi bi-phone me-1"></i>앱으로 설치
+                        </button>
+                    </div>
+
+                    <!-- 복사/NFC 상태 메시지 -->
+                    <div id="actionFeedback" class="alert alert-success py-2 px-3 small rounded-3 text-center d-none mb-3" role="alert"></div>
+
+                    <!-- 주요 정보 & 경력 -->
+                    <div class="info-chip mb-3">
+                        <div class="fw-bold small text-uppercase mb-2" style="color: var(--lions-purple);">
+                            <i class="bi bi-award-fill me-1"></i>주요 프로필 및 경력
+                        </div>
+                        <ul class="career-list">
+                            {% for item in profile.careers %}
+                            <li>{{ item }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+
+                    <!-- 연결 페이지 바로가기 -->
+                    {% if profile.isPrimary %}
+                    <div class="d-grid gap-2 d-sm-flex justify-content-between pt-2">
+                        <a href="/viewer/vision_view" class="btn btn-light border rounded-pill flex-fill fw-semibold small py-2">
+                            출사표 &amp; 소견서
+                        </a>
+                        <a href="/history" class="btn btn-light border rounded-pill flex-fill fw-semibold small py-2">
+                            활동 발자취
+                        </a>
+                        <a href="/select_gstbook" class="btn btn-light border rounded-pill flex-fill fw-semibold small py-2">
+                            방명록 보기
+                        </a>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <p class="text-center text-muted small mt-3 mb-0">
+                QR 스캔 또는 NFC 태그로 별도 앱 설치 없이 바로 명함을 확인할 수 있습니다.
+            </p>
+        </div>
+    </div>
+</main>
+
+<!-- QR 코드 모달 -->
+<div class="modal fade" id="qrShareModal" tabindex="-1" aria-labelledby="qrShareModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 shadow-lg">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title fw-bold" id="qrShareModalLabel">{{ profile.displayName }} QR 명함</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="닫기"></button>
+            </div>
+            <div class="modal-body text-center p-4">
+                <div id="qrCodeContainer" class="mb-3 d-flex justify-content-center"></div>
+                <p class="text-muted small mb-2">상대방 스마트폰 카메라로 스캔하면 명함 페이지가 바로 열립니다.</p>
+                <div class="input-group input-group-sm mb-3">
+                    <input type="text" id="cardUrlInput" class="form-control bg-light" value="{{ profile.cardUrl }}" readonly>
+                    <button class="btn btn-outline-secondary" type="button" onclick="copyCardUrl()">복사</button>
+                </div>
+                <div class="d-flex justify-content-center gap-2">
+                    <button type="button" class="btn btn-lions-primary rounded-pill px-4 fw-semibold" onclick="downloadQrPng()">
+                        <i class="bi bi-download me-1"></i>QR 이미지 저장
+                    </button>
+                    <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">닫기</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include '/common/footer.html' %}
+{% include '/common/adscript.html' %}
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script>
+    const CARD_URL = window.location.href.split('#')[0];
+    const CARD_NAME = {{ profile.displayName | tojson }};
+    let qrRendered = false;
+    let deferredInstallPrompt = null;
+
+    function showFeedback(msg, isError = false) {
+        const box = document.getElementById('actionFeedback');
+        if (!box) return;
+        box.className = `alert ${isError ? 'alert-warning' : 'alert-success'} py-2 px-3 small rounded-3 text-center mb-3`;
+        box.textContent = msg;
+        box.classList.remove('d-none');
+        clearTimeout(window._fbTimer);
+        window._fbTimer = setTimeout(() => box.classList.add('d-none'), 3500);
+    }
+
+    function renderQrIfNeeded() {
+        const container = document.getElementById('qrCodeContainer');
+        const urlInput = document.getElementById('cardUrlInput');
+        if (urlInput) urlInput.value = CARD_URL;
+        if (qrRendered || !container) return;
+
+        container.innerHTML = '';
+        if (typeof QRCode !== 'undefined') {
+            new QRCode(container, {
+                text: CARD_URL,
+                width: 220,
+                height: 220,
+                colorDark: '#411b64',
+                colorLight: '#ffffff',
+                correctLevel: QRCode.CorrectLevel.M
+            });
+            qrRendered = true;
+        } else {
+            container.innerHTML = `<div class="text-muted small py-4">QR 라이브러리를 불러오지 못했습니다. 아래 URL을 복사해 공유하세요.</div>`;
+        }
+    }
+
+    function openQrModal() {
+        renderQrIfNeeded();
+        const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById('qrShareModal'));
+        modal.show();
+    }
+
+    function downloadQrPng() {
+        const container = document.getElementById('qrCodeContainer');
+        if (!container) return;
+        const canvas = container.querySelector('canvas');
+        const img = container.querySelector('img');
+        const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : null);
+        if (!dataUrl) {
+            showFeedback('QR 이미지를 생성할 수 없습니다.', true);
+            return;
+        }
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = `${CARD_NAME}_QR명함.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
+    async function copyCardUrl() {
+        try {
+            await navigator.clipboard.writeText(CARD_URL);
+            showFeedback('명함 링크가 복사되었습니다. NFC 태그나 메신저에 바로 붙여넣기 하세요.');
+        } catch (e) {
+            const input = document.getElementById('cardUrlInput');
+            if (input) {
+                input.select();
+                document.execCommand('copy');
+                showFeedback('명함 링크가 복사되었습니다.');
+            } else {
+                showFeedback('링크 복사에 실패했습니다. 주소창 URL을 복사해 주세요.', true);
+            }
+        }
+    }
+
+    async function shareCard() {
+        if (navigator.share) {
+            try {
+                await navigator.share({
+                    title: `${CARD_NAME} 디지털 명함`,
+                    text: `${CARD_NAME}님의 모바일 명함입니다.`,
+                    url: CARD_URL
+                });
+            } catch (e) {
+                if (e.name !== 'AbortError') copyCardUrl();
+            }
+        } else {
+            copyCardUrl();
+        }
+    }
+
+    // Web NFC (Android Chrome HTTPS 환경 지원 시 버튼 활성화)
+    if ('NDEFReader' in window) {
+        const nfcBtn = document.getElementById('btnWriteNfc');
+        if (nfcBtn) nfcBtn.classList.remove('d-none');
+    }
+
+    async function writeNfcTag() {
+        if (!('NDEFReader' in window)) {
+            showFeedback('현재 기기/브라우저에서는 Web NFC 직접 기록을 지원하지 않습니다.', true);
+            return;
+        }
+        try {
+            const ndef = new NDEFReader();
+            showFeedback('스마트폰 뒷면에 NFC 태그를 가까이 대주세요...');
+            await ndef.write({ records: [{ recordType: 'url', data: CARD_URL }] });
+            showFeedback('NFC 태그에 디지털 명함 URL이 성공적으로 기록되었습니다!');
+        } catch (err) {
+            showFeedback(`NFC 기록 실패: ${err.message || err}`, true);
+        }
+    }
+
+    // PWA 설치 프롬프트 감지
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        const btn = document.getElementById('btnInstallPwa');
+        if (btn) btn.classList.remove('d-none');
+    });
+
+    async function installPwa() {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        if (outcome === 'accepted') {
+            document.getElementById('btnInstallPwa')?.classList.add('d-none');
+        }
+    }
+</script>
+</body>
+</html>
